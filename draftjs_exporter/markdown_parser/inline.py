@@ -291,12 +291,16 @@ class InlineParser:
 
         Returns:
             ``(label, url, end_index)`` or None when the construct does
-            not parse. Labels containing ``](`` are not supported. URLs
+            not parse, including when the label's brackets do not balance,
+            so that the opening bracket is read as text. Labels containing
+            ``](`` are not supported. URLs
             may contain escaped parentheses (``\\(``, ``\\)``), which
             are unescaped in the returned URL.
         """
         close = text.find("](", i)
         if close == -1:
+            return None
+        if not InlineParser._brackets_balance(text[i + 1 : close]):
             return None
         paren = InlineParser._find_unescaped_paren(text, close + 2)
         if paren == -1:
@@ -363,6 +367,34 @@ class InlineParser:
         ):
             content = content[1:-1]
         return content
+
+    @staticmethod
+    def _brackets_balance(label: str) -> bool:
+        """Check that the unescaped brackets in a link label are balanced.
+
+        Parameters:
+            label: The link label source, without its outer brackets.
+
+        Returns:
+            True when every unescaped ``]`` closes an earlier ``[`` and none
+            is left open.
+        """
+        depth = 0
+        i = 0
+        n = len(label)
+        while i < n:
+            ch = label[i]
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == "[":
+                depth += 1
+            elif ch == "]":
+                depth -= 1
+                if depth < 0:
+                    return False
+            i += 1
+        return depth == 0
 
     @staticmethod
     def _find_unescaped_paren(text: str, start: int) -> int:
