@@ -13,6 +13,10 @@
 - Document the whole public API in the reference, adding the 51 public names and 11 modules that were missing, such as the Markdown helpers, `MarkdownImporter`, `MarkdownParser`, `ContentStateFilter`, and `DOMEngine`.
 - Link prose documentation to specific API reference anchors, and publish a Sphinx `objects.inv` inventory so other documentation sites can cross-reference the API.
 
+### Fixed
+
+- Stop the Markdown parser from pulling bracketed text before a link into the link, such as `[note] [Terms apply](url)`. A `[` whose label brackets do not balance is now read as text, as in CommonMark ([#203](https://github.com/wagtail/draftjs_exporter/issues/203)).
+
 ## [v7.3.1](https://github.com/wagtail/draftjs_exporter/releases/tag/v7.3.1)
 
 ### Added

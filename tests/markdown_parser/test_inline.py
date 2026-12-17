@@ -284,6 +284,38 @@ class TestLinks(unittest.TestCase):
         self.assertEqual(text, "see docs now")
         self.assertEqual(entities, [{"offset": 4, "length": 4, "key": 0}])
 
+    def test_bracketed_text_before_link(self):
+        parser, _ = parse_with_builder()
+        text, _, entities = parser.parse(
+            "[note] [Terms apply](https://example.com/terms/)"
+        )
+        self.assertEqual(text, "[note] Terms apply")
+        self.assertEqual(entities, [{"offset": 7, "length": 11, "key": 0}])
+
+    def test_several_bracketed_texts_around_link(self):
+        parser, _ = parse_with_builder()
+        text, _, entities = parser.parse("[a] [b][Terms](/t) [c]")
+        self.assertEqual(text, "[a] [b]Terms [c]")
+        self.assertEqual(entities, [{"offset": 7, "length": 5, "key": 0}])
+
+    def test_unclosed_bracket_before_link(self):
+        parser, _ = parse_with_builder()
+        text, _, entities = parser.parse("[see [Terms](/t)")
+        self.assertEqual(text, "[see Terms")
+        self.assertEqual(entities, [{"offset": 5, "length": 5, "key": 0}])
+
+    def test_balanced_brackets_in_label(self):
+        parser, _ = parse_with_builder()
+        text, _, entities = parser.parse("[Terms [apply]](/t)")
+        self.assertEqual(text, "Terms [apply]")
+        self.assertEqual(entities, [{"offset": 0, "length": 13, "key": 0}])
+
+    def test_escaped_bracket_in_label(self):
+        parser, _ = parse_with_builder()
+        text, _, entities = parser.parse(r"[a \] b](/t)")
+        self.assertEqual(text, "a ] b")
+        self.assertEqual(entities, [{"offset": 0, "length": 5, "key": 0}])
+
     def test_links_disabled(self):
         parser, builder = parse_with_builder(links=False)
         text, _, entities = parser.parse("[a](/b)")
@@ -358,6 +390,12 @@ class TestImages(unittest.TestCase):
                 "data": {"src": "/img.jpg", "alt": "alt"},
             },
         )
+
+    def test_bracketed_text_before_image(self):
+        parser, _ = parse_with_builder()
+        text, _, entities = parser.parse("[x] ![alt](/img.jpg)")
+        self.assertEqual(text, "[x] alt")
+        self.assertEqual(entities, [{"offset": 4, "length": 3, "key": 0}])
 
     def test_images_disabled(self):
         parser, _ = parse_with_builder(images=False)
