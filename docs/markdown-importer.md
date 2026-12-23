@@ -65,7 +65,19 @@ The importer supports the CommonMark core — the constructs most real-world Mar
 | `![alt](url)`                          | `IMAGE` entity (data from resolver chain)                      |
 | Hard line break (two spaces + newline) | `\n` in block text                                             |
 
-Not supported: reference-style links, Setext headings, indented code blocks, tables, autolinks, list item continuation lines, and arbitrary HTML. Every input still parses — unsupported constructs become plain text.
+### Unsupported Markdown
+
+The built-in parser doesn't support reference-style links, Setext headings, indented code blocks, tables, autolinks, list item continuation lines, or arbitrary HTML. It keeps unrecognized markup as plain text but can still parse formatting within it.
+
+**Links inside image descriptions.** [CommonMark allows links in image descriptions](https://spec.commonmark.org/0.31.2/#example-575). With the default settings, `![Map of [Paris](/paris)](/map.png)` imports as a paragraph containing `![Map of Paris](/map.png)`. The importer creates a `LINK` entity for `Paris` and no `IMAGE` entity.
+
+To keep both entities, use plain text for the image description and put the link in a separate paragraph.
+
+```markdown
+![Map of Paris](/map.png)
+
+[Paris](/paris)
+```
 
 ## Parser configuration
 
