@@ -28,7 +28,7 @@ OLIST_RE = re.compile(r"^([ \t]*)\d{1,9}[.)][ \t]+(.*)$")
 """Ordered list item, capturing indent and content."""
 
 STANDALONE_IMAGE_RE = re.compile(r"^!\[(.*)\]\((.*)\)$")
-"""A paragraph consisting of exactly one image."""
+"""Legacy pattern kept for compatibility. Use InlineParser.parse_standalone_image to match a whole image."""
 
 HEADING_TYPES = [
     BLOCK_TYPES.HEADER_ONE,
@@ -223,9 +223,10 @@ class BlockParser:
             collected.append(lines[i])
             i += 1
         source = "\n".join(collected)
-        image = STANDALONE_IMAGE_RE.match(source.strip()) if self.images else None
-        if image is not None:
-            key = self.inline.resolve_image_entity(image.group(2), image.group(1))
+        key = (
+            self.inline.parse_standalone_image(source.strip()) if self.images else None
+        )
+        if key is not None:
             self.builder.add_block(
                 BLOCK_TYPES.ATOMIC,
                 " ",

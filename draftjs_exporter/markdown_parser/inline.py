@@ -119,6 +119,25 @@ class InlineParser:
         entities.sort(key=lambda r: r["offset"])
         return plain, styles, entities
 
+    def parse_standalone_image(self, text: str) -> int | None:
+        """Register an image only if it occupies the entire paragraph.
+
+        Parameters:
+            text: The paragraph source without surrounding whitespace.
+
+        Returns:
+            The image entity key, or None for a paragraph with inline content.
+        """
+        if not text.startswith("![") or "\n" in text:
+            return None
+        opening, target = self._next_link(text, 1)
+        if opening != 1 or target is None:
+            return None
+        alt, url, end = target
+        if end != len(text):
+            return None
+        return self.resolve_image_entity(url, alt)
+
     def resolve_image_entity(self, url: str, alt: str) -> int:
         """Register an image entity through the resolver chain.
 
@@ -178,6 +197,8 @@ class InlineParser:
             raise MarkdownParseError("Inline nesting too deep")
         out: list[str] = []
         spans: list[Span] = []
+        link_start = -1
+        target = None
         i = 0
         n = len(text)
         while i < n:
@@ -197,10 +218,7 @@ class InlineParser:
 
             # Code spans: a backtick run opens; an equal-length run closes.
             if ch == "`" and self.code_inline:
-                run = 1
-                while i + run < n and text[i + run] == "`":
-                    run += 1
-                close = InlineParser._find_code_closer(text, i + run, run)
+                run, close = self._code_span(text, i)
                 if close != -1:
                     raw = text[i + run : close]
                     content = InlineParser._normalize_code_content(raw)
@@ -210,42 +228,33 @@ class InlineParser:
                     i = close + run
                     continue
 
-            # Images: ![alt](url)
-            if ch == "!" and i + 1 < n and text[i + 1] == "[":
-                result = self._link_target(text, i + 1)
-                if result is not None:
-                    alt, url, end = result
-                    if not self.images:
-                        # Disabled: keep the whole construct literal rather
-                        # than letting the bracket parse as a link.
+            # Reuse the next match while reading any preceding brackets as text.
+            image = ch == "!" and text.startswith("![", i)
+            if image or (self.links and ch == "["):
+                opening = i + 1 if image else i
+                if opening > link_start:
+                    link_start, target = self._next_link(text, opening)
+                if opening == link_start and target is not None:
+                    label, url, end = target
+                    if image and not self.images:
+                        # Keep the entire disabled image literal, including its brackets.
                         out.extend(text[i:end])
                         i = end
                         continue
                     start = len(out)
-                    out.extend(alt)
-                    key = self._resolve_entity(
-                        url, alt, self.image_resolvers, default_image_resolver
-                    )
-                    spans.append((start, len(alt), "entity", key))
-                    i = end
-                    continue
-
-            # Links: [label](url)
-            if self.links and ch == "[":
-                result = self._link_target(text, i)
-                if result is not None:
-                    label_src, url, end = result
-                    label_plain, label_spans = self._parse(label_src, depth + 1)
-                    start = len(out)
-                    out.extend(label_plain)
-                    spans.extend(
-                        (s + start, length, kind, payload)
-                        for s, length, kind, payload in label_spans
-                    )
-                    key = self._resolve_entity(
-                        url, label_plain, self.link_resolvers, default_link_resolver
-                    )
-                    spans.append((start, len(label_plain), "entity", key))
+                    if image:
+                        key = self.resolve_image_entity(url, label)
+                    else:
+                        label, label_spans = self._parse(label, depth + 1)
+                        spans.extend(
+                            (s + start, length, kind, payload)
+                            for s, length, kind, payload in label_spans
+                        )
+                        key = self._resolve_entity(
+                            url, label, self.link_resolvers, default_link_resolver
+                        )
+                    out.extend(label)
+                    spans.append((start, len(label), "entity", key))
                     i = end
                     continue
 
@@ -281,51 +290,63 @@ class InlineParser:
 
         return "".join(out), spans
 
-    @staticmethod
-    def _link_target(text: str, i: int) -> tuple[str, str, int] | None:
-        r"""Parse ``[label](url)`` starting at the opening bracket.
+    def _next_link(self, text: str, i: int) -> tuple[int, tuple[str, str, int] | None]:
+        """Match the next link or image to its innermost opening bracket.
+
+        Each unescaped closing bracket consumes one opener, even when
+        there is no destination. Brackets inside code spans are literal.
 
         Parameters:
             text: The full source text.
-            i: Index of the ``[`` character.
+            i: Index of the first candidate opening bracket.
 
         Returns:
-            ``(label, url, end_index)`` or None when the construct does
-            not parse, including when the label's brackets do not balance,
-            so that the opening bracket is read as text. Labels containing
-            ``](`` are not supported. URLs
-            may contain escaped parentheses (``\\(``, ``\\)``), which
-            are unescaped in the returned URL.
+            The opening bracket index and ``(label, url, end_index)``,
+            or ``(len(text), None)`` when no match remains.
         """
-        close = text.find("](", i)
-        if close == -1:
-            return None
-        if not InlineParser._brackets_balance(text[i + 1 : close]):
-            return None
-        paren = InlineParser._find_unescaped_paren(text, close + 2)
-        if paren == -1:
-            return None
-        url = InlineParser._unescape_destination(text[close + 2 : paren])
-        return text[i + 1 : close], url, paren + 1
+        stack: list[int] = []
+        n = len(text)
+        while i < n:
+            ch = text[i]
+            if ch == "\\" and i + 1 < n and text[i + 1] in ESCAPABLE:
+                i += 2
+                continue
+            if ch == "`" and self.code_inline:
+                run, close = self._code_span(text, i)
+                if close != -1:
+                    i = close + run
+                    continue
+            if ch == "[":
+                stack.append(i)
+            elif ch == "]" and stack:
+                start = stack.pop()
+                if text.startswith("(", i + 1):
+                    end = self._find_destination_end(text, i + 2)
+                    if end != -1:
+                        url = self._unescape_destination(text[i + 2 : end])
+                        return start, (text[start + 1 : i], url, end + 1)
+            i += 1
+        return n, None
 
     @staticmethod
-    def _find_code_closer(text: str, start: int, n: int) -> int:
-        """Find a backtick run of exactly length ``n`` at or after ``start``.
+    def _code_span(text: str, i: int) -> tuple[int, int]:
+        """Find the backtick run that matches the opener at index i.
 
-        Per CommonMark, a code span opener only closes on a backtick
-        string of equal length: a shorter or longer run is part of the
-        content. Skips backslash-escaped backticks.
+        Only a run of the same length closes the span. Skip escaped backticks.
 
         Parameters:
             text: The full source text.
-            start: Index to begin scanning from.
-            n: The exact backtick run length to match.
+            i: Index of the opening backtick.
 
         Returns:
-            The start index of the closing run, or -1 when none is found.
+            The opener length and the start of the closing run, or -1
+            for the closing position when there is no match.
         """
-        i = start
         length = len(text)
+        n = 1
+        while i + n < length and text[i + n] == "`":
+            n += 1
+        i += n
         while i < length:
             if text[i] == "\\" and i + 1 < length:
                 i += 2
@@ -339,9 +360,9 @@ class InlineParser:
                 run += 1
                 j += 1
             if run == n:
-                return i
+                return n, i
             i = j
-        return -1
+        return n, -1
 
     @staticmethod
     def _normalize_code_content(raw: str) -> str:
@@ -369,36 +390,8 @@ class InlineParser:
         return content
 
     @staticmethod
-    def _brackets_balance(label: str) -> bool:
-        """Check that the unescaped brackets in a link label are balanced.
-
-        Parameters:
-            label: The link label source, without its outer brackets.
-
-        Returns:
-            True when every unescaped ``]`` closes an earlier ``[`` and none
-            is left open.
-        """
-        depth = 0
-        i = 0
-        n = len(label)
-        while i < n:
-            ch = label[i]
-            if ch == "\\" and i + 1 < n:
-                i += 2
-                continue
-            if ch == "[":
-                depth += 1
-            elif ch == "]":
-                depth -= 1
-                if depth < 0:
-                    return False
-            i += 1
-        return depth == 0
-
-    @staticmethod
-    def _find_unescaped_paren(text: str, start: int) -> int:
-        """Find the next ``)`` not preceded by a backslash escape.
+    def _find_destination_end(text: str, start: int) -> int:
+        """Find the closing ``)``, skipping escapes and balanced parentheses.
 
         Parameters:
             text: The full source text.
@@ -407,6 +400,7 @@ class InlineParser:
         Returns:
             The index of the closing paren, or -1 when none is found.
         """
+        depth = 0
         i = start
         n = len(text)
         while i < n:
@@ -414,8 +408,12 @@ class InlineParser:
             if ch == "\\" and i + 1 < n:
                 i += 2
                 continue
-            if ch == ")":
-                return i
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                if depth == 0:
+                    return i
+                depth -= 1
             i += 1
         return -1
 

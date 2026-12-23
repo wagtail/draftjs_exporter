@@ -316,6 +316,57 @@ class TestLinks(unittest.TestCase):
         self.assertEqual(text, "a ] b")
         self.assertEqual(entities, [{"offset": 0, "length": 5, "key": 0}])
 
+    def test_escaped_closer_followed_by_parenthesis(self):
+        parser, builder = parse_with_builder()
+        text, _, entities = parser.parse(r"[a\](b)](/key)")
+        self.assertEqual(text, "a](b)")
+        self.assertEqual(entities, [{"offset": 0, "length": 5, "key": 0}])
+        self.assertEqual(builder.entity_map["0"]["data"]["url"], "/key")
+
+    def test_escaped_backslash_before_closer(self):
+        text, _, entities = make_parser().parse(r"[a\\](/key)")
+        self.assertEqual(text, "a\\")
+        self.assertEqual(entities, [{"offset": 0, "length": 2, "key": 0}])
+
+    def test_code_in_link_hides_delimiters(self):
+        for code in ("`[`", "`]`", "`](/fake)`", "``]`(``"):
+            with self.subTest(code=code):
+                parser, builder = parse_with_builder()
+                text, styles, entities = parser.parse(f"[note] [press {code}](/key)")
+                raw = code.strip("`")
+                self.assertEqual(text, f"[note] press {raw}")
+                self.assertEqual(
+                    styles, [{"offset": 13, "length": len(raw), "style": "CODE"}]
+                )
+                self.assertEqual(
+                    entities, [{"offset": 7, "length": 6 + len(raw), "key": 0}]
+                )
+                self.assertEqual(builder.entity_map["0"]["data"]["url"], "/key")
+
+    def test_disabled_code_does_not_hide_brackets(self):
+        text, _, entities = make_parser(code_inline=False).parse("[press `]`](/key)")
+        self.assertEqual(text, "[press `]`](/key)")
+        self.assertEqual(entities, [])
+
+    def test_unmatched_backtick_does_not_hide_link(self):
+        text, _, entities = make_parser().parse("[note] ` [docs](/d)")
+        self.assertEqual(text, "[note] ` docs")
+        self.assertEqual(entities, [{"offset": 9, "length": 4, "key": 0}])
+
+    def test_innermost_link_wins(self):
+        parser, builder = parse_with_builder()
+        text, _, entities = parser.parse("[outer [inner](/in)](/out)")
+        self.assertEqual(text, "[outer inner](/out)")
+        self.assertEqual(entities, [{"offset": 7, "length": 5, "key": 0}])
+        self.assertEqual(builder.entity_map["0"]["data"]["url"], "/in")
+
+    def test_unclosed_destination_before_link(self):
+        parser, builder = parse_with_builder()
+        text, _, entities = parser.parse("[note]( [docs](/d)")
+        self.assertEqual(text, "[note]( docs")
+        self.assertEqual(entities, [{"offset": 8, "length": 4, "key": 0}])
+        self.assertEqual(builder.entity_map["0"]["data"]["url"], "/d")
+
     def test_links_disabled(self):
         parser, builder = parse_with_builder(links=False)
         text, _, entities = parser.parse("[a](/b)")

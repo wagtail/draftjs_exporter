@@ -246,6 +246,36 @@ class TestStandaloneImages(unittest.TestCase):
             },
         )
 
+    def test_image_prefix_before_link_stays_literal(self):
+        cs = parse("![note] [Terms](/t)")
+        self.assertEqual(block_types(cs), ["unstyled"])
+        self.assertEqual(cs["blocks"][0]["text"], "![note] Terms")
+        self.assertEqual(
+            cs["blocks"][0]["entityRanges"], [{"offset": 8, "length": 5, "key": 0}]
+        )
+        self.assertEqual(cs["entityMap"]["0"]["type"], "LINK")
+
+    def test_image_followed_by_image_stays_inline(self):
+        cs = parse("![first](/a) ![second](/b)")
+        self.assertEqual(block_types(cs), ["unstyled"])
+        self.assertEqual(cs["blocks"][0]["text"], "first second")
+        self.assertEqual(
+            cs["blocks"][0]["entityRanges"],
+            [
+                {"offset": 0, "length": 5, "key": 0},
+                {"offset": 6, "length": 6, "key": 1},
+            ],
+        )
+        self.assertEqual(cs["entityMap"]["0"]["data"]["src"], "/a")
+        self.assertEqual(cs["entityMap"]["1"]["data"]["src"], "/b")
+
+    def test_standalone_image_with_brackets_and_parentheses(self):
+        cs = parse(r"  ![key [A]](/a(b)\(c\).jpg)  ")
+        self.assertEqual(block_types(cs), ["atomic"])
+        self.assertEqual(
+            cs["entityMap"]["0"]["data"], {"src": "/a(b)(c).jpg", "alt": "key [A]"}
+        )
+
     def test_image_with_text_stays_inline(self):
         cs = parse("look ![alt](/x.jpg) here")
         self.assertEqual(block_types(cs), ["unstyled"])

@@ -15,7 +15,7 @@
 
 ### Fixed
 
-- Stop the Markdown parser from pulling bracketed text before a link into the link, such as `[note] [Terms apply](url)`. A `[` whose label brackets do not balance is now read as text, as in CommonMark ([#203](https://github.com/wagtail/draftjs_exporter/issues/203)).
+- Keep bracketed text such as `[note]` separate from a following Markdown link or image. The parser now treats an image as a standalone block only when it fills the whole paragraph ([#203](https://github.com/wagtail/draftjs_exporter/issues/203)).
 
 ## [v7.3.1](https://github.com/wagtail/draftjs_exporter/releases/tag/v7.3.1)
 
