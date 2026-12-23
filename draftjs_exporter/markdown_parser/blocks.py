@@ -27,9 +27,6 @@ ULIST_RE = re.compile(r"^([ \t]*)[-*+][ \t]+(.*)$")
 OLIST_RE = re.compile(r"^([ \t]*)\d{1,9}[.)][ \t]+(.*)$")
 """Ordered list item, capturing indent and content."""
 
-STANDALONE_IMAGE_RE = re.compile(r"^!\[(.*)\]\((.*)\)$")
-"""Legacy pattern kept for compatibility. Use InlineParser.parse_standalone_image to match a whole image."""
-
 HEADING_TYPES = [
     BLOCK_TYPES.HEADER_ONE,
     BLOCK_TYPES.HEADER_TWO,
