@@ -1,28 +1,19 @@
-"""Property-based tests using Hypothesis.
+"""Property-based tests using Hegel.
 
-These tests complement the unit, integration, and snapshot tests.
-Instead of asserting on hand-picked examples, they generate many ContentState inputs (see strategies.py).
-And assert invariants that should hold for *any* valid input:
+These tests check crash safety, text preservation, and other rendering and
+import invariants on generated ContentState inputs (see strategies.py).
 
-- Rendering never raises on any structurally valid ContentState.
-- The command-grouping algorithm in HTML.build_command_groups never drops or duplicates a character of block text.
-
-When Hypothesis finds a failing example, it shrinks it to a minimal reproduction and prints it in the test failure.
-Pin any real bug found this way as a permanent regression by adding an `@example(...)` with the shrunk input directly above the relevant `@given`,
-so it always runs even if Hypothesis's random search would not stumble on it again. See CONTRIBUTING.md for the full workflow.
-
-The `# ty: ignore[missing-argument]` markers below suppress a false positive:
-ty doesn't yet model the ParamSpec signature rewrite that `@st.composite` applies (dropping the leading `draw` parameter for callers),
-so it thinks `content_states()` is missing arguments. mypy understands this via type stubs.
+Keep concrete regressions as explicit test cases so they run on every machine.
+See docs/contributing/test-strategy.md for the workflow.
 """
 
 import re
 import unittest
 from urllib.parse import unquote
 
+import hegel
 from bs4 import BeautifulSoup
-from hypothesis import example, given, settings
-from hypothesis import strategies as st
+from hegel import generators as gs
 
 from draftjs_exporter import (
     BLOCK_MAP,
@@ -42,6 +33,7 @@ from tests.strategies import (
     content_states,
     dangerous_content_states,
     escapable_text,
+    inline_formatting_content_states,
     linked_styled_content_states,
     long_list_content_states,
     nested_list_content_states,
@@ -61,6 +53,11 @@ CONFIG: ExporterConfig = {
 HTML_ENGINES = [DOM.STRING, DOM.STRING_COMPAT, DOM.LXML, DOM.HTML5LIB]
 
 
+def rendered_text(html: str) -> str:
+    """Read fragment text without dropping whitespace before the document body."""
+    return BeautifulSoup(f"<body>{html}</body>", "html5lib").get_text()
+
+
 class TestContentStateContract(unittest.TestCase):
     """Rendering tolerates blocks with the optional keys missing.
 
@@ -69,12 +66,11 @@ class TestContentStateContract(unittest.TestCase):
     text still reaches the output.
     """
 
-    @given(content_state=sparse_content_states())
-    @settings(deadline=None)
+    @hegel.test
     # Regression: a blockquote followed by a block with no `type` raised
     # KeyError from the look-up of the following block's type.
-    @example(
-        content_state={
+    @hegel.explicit_test_case(
+        {
             "entityMap": {},
             "blocks": [
                 {
@@ -95,11 +91,12 @@ class TestContentStateContract(unittest.TestCase):
             ],
         }
     )
-    def test_missing_optional_keys_render(self, content_state):
+    def test_missing_optional_keys_render(self, tc: hegel.TestCase) -> None:
+        content_state = tc.draw(sparse_content_states())
         expected = "".join(block.get("text", "") for block in content_state["blocks"])
         for engine in HTML_ENGINES:
             html = HTML({**CONFIG, "engine": engine}).render(content_state)
-            self.assertEqual(BeautifulSoup(html, "html5lib").get_text(), expected)
+            self.assertEqual(rendered_text(html), expected)
         # Markdown has its own defaults and fallbacks; the contract promises
         # crash safety rather than identical output.
         HTML(MARKDOWN_CONFIG).render(content_state)
@@ -115,26 +112,21 @@ class TestRenderCrashSafety(unittest.TestCase):
     overlapping style/entity ranges.
     """
 
-    @given(content_state=content_states())
-    @settings(deadline=None)
-    def test_html_engines_never_raise(self, content_state):
-        # Not using self.subTest: it's incompatible with @given (each of the
-        # hundreds of generated examples would be reported as a separate
-        # subtest). Hypothesis's own failure report already names which
-        # engine and content_state triggered the exception.
+    @hegel.test
+    def test_html_engines_never_raise(self, tc: hegel.TestCase) -> None:
+        content_state = tc.draw(content_states())
         for engine in HTML_ENGINES:
             HTML({**CONFIG, "engine": engine}).render(content_state)
 
-    @given(content_state=content_states())
-    @settings(deadline=None)
+    @hegel.test
     # Regression for a block jumping straight to a nested depth (here a
     # list item at depth 1 with no depth-0 item before it) with no
     # preceding wrapper: WrapperState.update_stack had to synthesize an
     # intermediary wrapper node with no children, which crashed the
     # Markdown engine when the wrapper's element is a callable component
     # (e.g. Markdown's list_item) that reads `props["children"]` directly.
-    @example(
-        content_state={
+    @hegel.explicit_test_case(
+        {
             "entityMap": {},
             "blocks": [
                 {
@@ -156,7 +148,8 @@ class TestRenderCrashSafety(unittest.TestCase):
             ],
         }
     )
-    def test_markdown_engine_never_raises(self, content_state):
+    def test_markdown_engine_never_raises(self, tc: hegel.TestCase) -> None:
+        content_state = tc.draw(content_states())
         exporter = HTML({**MARKDOWN_CONFIG, "engine": DOM.MARKDOWN})
         exporter.render(content_state)
 
@@ -172,13 +165,14 @@ class TestRenderContentInvariants(unittest.TestCase):
     used to be left out of the document and dropped.
     """
 
-    @given(content_state=content_states())
-    @settings(deadline=None)
+    @hegel.test
+    # Atomic blocks render as fragments, so leading spaces can appear at the top level.
+    @hegel.explicit_test_case({"blocks": [{"text": " ", "type": BLOCK_TYPES.ATOMIC}]})
     # Regression for a nested run starting above depth 0: its top-level
     # wrapper has no depth-0 block to attach to, and was dropped when the run
     # ended before the document did.
-    @example(
-        content_state={
+    @hegel.explicit_test_case(
+        {
             "entityMap": {},
             "blocks": [
                 {
@@ -202,8 +196,8 @@ class TestRenderContentInvariants(unittest.TestCase):
     )
     # Regression for a list item's continuation paragraph: a block at depth
     # > 0 whose type has no wrapper was never added to the document.
-    @example(
-        content_state={
+    @hegel.explicit_test_case(
+        {
             "entityMap": {},
             "blocks": [
                 {
@@ -227,8 +221,8 @@ class TestRenderContentInvariants(unittest.TestCase):
     )
     # Regression for a nested list changing type at its depth: the
     # replacement wrapper was created but never nested into its parent.
-    @example(
-        content_state={
+    @hegel.explicit_test_case(
+        {
             "entityMap": {},
             "blocks": [
                 {
@@ -250,11 +244,12 @@ class TestRenderContentInvariants(unittest.TestCase):
             ],
         }
     )
-    def test_block_text_is_never_dropped(self, content_state):
+    def test_block_text_is_never_dropped(self, tc: hegel.TestCase) -> None:
+        content_state = tc.draw(content_states())
         expected = "".join(block["text"] for block in content_state["blocks"])
         for engine in HTML_ENGINES:
             html = HTML({**CONFIG, "engine": engine}).render(content_state)
-            self.assertEqual(BeautifulSoup(html, "html5lib").get_text(), expected)
+            self.assertEqual(rendered_text(html), expected)
 
 
 class TestCommandGroupingInvariants(unittest.TestCase):
@@ -271,13 +266,58 @@ class TestCommandGroupingInvariants(unittest.TestCase):
     def setUp(self):
         self.exporter = HTML(CONFIG)
 
-    @given(content_state=content_states())
-    @settings(deadline=None)
-    def test_command_groups_preserve_all_text(self, content_state):
+    @hegel.test
+    def test_command_groups_preserve_all_text(self, tc: hegel.TestCase) -> None:
+        content_state = tc.draw(content_states())
         for block in content_state["blocks"]:
             groups = self.exporter.build_command_groups(block)
             reconstructed = "".join(text for text, _commands in groups)
             self.assertEqual(reconstructed, block["text"])
+
+
+class TestInlineFormatting(unittest.TestCase):
+    """Compare rendered HTML against a per-character model of Draft.js ranges."""
+
+    @hegel.test
+    def test_styles_and_links_cover_expected_characters(
+        self, tc: hegel.TestCase
+    ) -> None:
+        content_state = tc.draw(inline_formatting_content_states())
+        block = content_state["blocks"][0]
+        style_tags = {
+            INLINE_STYLES.BOLD: "strong",
+            INLINE_STYLES.ITALIC: "em",
+            INLINE_STYLES.UNDERLINE: "u",
+            INLINE_STYLES.STRIKETHROUGH: "s",
+        }
+        expected = []
+        style_ranges = block["inlineStyleRanges"]
+        entity_ranges = block["entityRanges"]
+        entity_map = content_state["entityMap"]
+        for index, char in enumerate(block["text"]):
+            tags = {
+                style_tags[span["style"]]
+                for span in style_ranges
+                if span["offset"] <= index < span["offset"] + span["length"]
+            }
+            links = [
+                entity_map[str(span["key"])]["data"]["url"]
+                for span in entity_ranges
+                if span["offset"] <= index < span["offset"] + span["length"]
+            ]
+            expected.append((char, tags, links))
+
+        known_tags = set(style_tags.values())
+        for engine in HTML_ENGINES:
+            html = HTML({**CONFIG, "engine": engine}).render(content_state)
+            parsed = BeautifulSoup(html, "html5lib")
+            actual: list[tuple[str, set[str], list[object]]] = []
+            for node in parsed.find_all(string=True):
+                parents = list(node.parents)
+                tags = known_tags.intersection(parent.name for parent in parents)
+                links = [parent.get("href") for parent in parents if parent.name == "a"]
+                actual.extend((char, tags, links) for char in node)
+            assert actual == expected, f"{engine}: {html}"
 
 
 class TestRenderEscapingInvariants(unittest.TestCase):
@@ -297,9 +337,9 @@ class TestRenderEscapingInvariants(unittest.TestCase):
     in docs/SECURITY.md#recommendations-for-integrators.
     """
 
-    @given(content_state=dangerous_content_states())
-    @settings(deadline=None)
-    def test_dangerous_fragments_never_become_markup(self, content_state):
+    @hegel.test
+    def test_dangerous_fragments_never_become_markup(self, tc: hegel.TestCase) -> None:
+        content_state = tc.draw(dangerous_content_states())
         block = content_state["blocks"][0]
         text = block["text"]
         has_entity = bool(block["entityRanges"])
@@ -331,40 +371,48 @@ class TestRenderEscapingInvariants(unittest.TestCase):
 class TestMarkdownEscapingInvariants(unittest.TestCase):
     """Invariants of Markdown escaping of user-controlled text."""
 
-    @given(escapable_text)
-    def test_escape_text_never_raises(self, text):
+    @hegel.test
+    def test_escape_text_never_raises(self, tc: hegel.TestCase) -> None:
+        text = tc.draw(escapable_text)
         md_escape_text(text, at_line_start=True)
         md_escape_text(text, at_line_start=False)
 
-    @given(escapable_text)
-    def test_no_unescaped_angle_bracket(self, text):
+    @hegel.test
+    def test_no_unescaped_angle_bracket(self, tc: hegel.TestCase) -> None:
+        text = tc.draw(escapable_text)
         escaped = md_escape_text(text, at_line_start=True)
         self.assertIsNone(re.search(r"(?<!\\)<", escaped))
 
-    @given(escapable_text)
-    def test_escape_text_preserves_line_endings(self, text):
+    @hegel.test
+    def test_escape_text_preserves_line_endings(self, tc: hegel.TestCase) -> None:
         # Escaping may add backslashes but never alters the line endings
         # themselves: \n, \r\n, and lone \r all survive verbatim, in order.
+        text = tc.draw(escapable_text)
         endings = re.compile(r"\r\n|\r|\n")
         escaped = md_escape_text(text, at_line_start=True)
         self.assertEqual(endings.findall(escaped), endings.findall(text))
 
-    @given(st.sampled_from("#-+>=|~").map(lambda c: c + "x"))
-    def test_line_start_char_always_escaped(self, text):
+    @hegel.test
+    def test_line_start_char_always_escaped(self, tc: hegel.TestCase) -> None:
+        text = tc.draw(gs.sampled_from("#-+>=|~").map(lambda c: c + "x"))
         self.assertTrue(md_escape_text(text, at_line_start=True).startswith("\\"))
 
-    @given(
-        st.tuples(
-            st.text(alphabet=" ", min_size=1, max_size=5),
-            st.sampled_from("#-+>=|~"),
-        ).map(lambda t: t[0] + t[1] + "x")
-    )
-    def test_line_start_char_after_spaces_always_escaped(self, text):
+    @hegel.test
+    def test_line_start_char_after_spaces_always_escaped(
+        self, tc: hegel.TestCase
+    ) -> None:
+        text = tc.draw(
+            gs.tuples(
+                gs.text(alphabet=" ", min_size=1, max_size=5),
+                gs.sampled_from("#-+>=|~"),
+            ).map(lambda t: t[0] + t[1] + "x")
+        )
         escaped = md_escape_text(text, at_line_start=True)
         self.assertTrue(escaped.lstrip(" ").startswith("\\"))
 
-    @given(st.from_regex(r"\d{1,9}[.)]x", fullmatch=True))
-    def test_ordered_list_marker_always_escaped(self, text):
+    @hegel.test
+    def test_ordered_list_marker_always_escaped(self, tc: hegel.TestCase) -> None:
+        text = tc.draw(gs.from_regex(r"\d{1,9}[.)]x", fullmatch=True))
         m = re.match(r"(\d{1,9})([.)])", text)
         assert m is not None
         escaped = md_escape_text(text, at_line_start=True)
@@ -412,13 +460,12 @@ class TestMarkdownListInvariants(unittest.TestCase):
     independently of the importer or any engine.
     """
 
-    @given(content_state=nested_list_content_states())
-    @settings(deadline=None)
+    @hegel.test
     # Regression for the wrapper node of a list starting at depth 1 with no
     # depth-0 item before it: rendering a marker for that wrapper produced a
     # phantom empty list item (``"  - \n  - b"``).
-    @example(
-        content_state={
+    @hegel.explicit_test_case(
+        {
             "entityMap": {},
             "blocks": [
                 {
@@ -440,25 +487,31 @@ class TestMarkdownListInvariants(unittest.TestCase):
             ],
         }
     )
-    def test_no_empty_list_marker(self, content_state):
+    def test_no_empty_list_marker(self, tc: hegel.TestCase) -> None:
         # Every generated block has non-empty text, so any list marker with
         # no content after it can only come from a wrapper node.
+        content_state = tc.draw(nested_list_content_states())
         markdown = HTML(MARKDOWN_CONFIG).render(content_state)
         for line in markdown.split("\n"):
             match = _LIST_ITEM_LINE.match(line)
             if match is not None:
                 self.assertNotEqual(match.group("content"), "", line)
 
-    @given(content_state=long_list_content_states())
-    @settings(deadline=None)
-    def test_nested_items_indent_past_their_parent_marker(self, content_state):
+    @hegel.test
+    def test_nested_items_indent_past_their_parent_marker(
+        self, tc: hegel.TestCase
+    ) -> None:
+        content_state = tc.draw(long_list_content_states())
         assert_list_items_indented(HTML(MARKDOWN_CONFIG).render(content_state))
 
 
 class TestImporterProperties(unittest.TestCase):
-    @given(roundtrip_content_states())
-    def test_round_trip_preserves_block_types_and_text(self, content_state):
+    @hegel.test
+    def test_round_trip_preserves_block_types_and_text(
+        self, tc: hegel.TestCase
+    ) -> None:
         """Export → import keeps block types and text for safe content."""
+        content_state = tc.draw(roundtrip_content_states())
         markdown = HTML(MARKDOWN_CONFIG).render(content_state)
         result = MarkdownImporter().import_markdown(markdown)
         self.assertEqual(
@@ -470,9 +523,10 @@ class TestImporterProperties(unittest.TestCase):
             [b["text"] for b in content_state["blocks"]],
         )
 
-    @given(content_states())
-    def test_filter_produces_valid_content_state(self, content_state):
+    @hegel.test
+    def test_filter_produces_valid_content_state(self, tc: hegel.TestCase) -> None:
         """Filtered output never has orphaned entity ranges."""
+        content_state = tc.draw(content_states())
         filter_ = ContentStateFilter(
             [{"type": "block", "match": BLOCK_TYPES.HEADER_ONE, "action": "remove"}]
         )
@@ -488,9 +542,10 @@ class TestImporterProperties(unittest.TestCase):
                     style_range["offset"] + style_range["length"], text_length
                 )
 
-    @given(content_states())
-    def test_filter_idempotent(self, content_state):
+    @hegel.test
+    def test_filter_idempotent(self, tc: hegel.TestCase) -> None:
         """Applying the same filter twice yields the same result."""
+        content_state = tc.draw(content_states())
         filter_ = ContentStateFilter(
             [{"type": "inline_style", "match": INLINE_STYLES.BOLD, "action": "remove"}]
         )
@@ -498,13 +553,13 @@ class TestImporterProperties(unittest.TestCase):
         twice = filter_.apply(once)
         self.assertEqual(once, twice)
 
-    @given(linked_styled_content_states())
+    @hegel.test
     # Regression for splitting text at link and style boundaries: an inline
     # style left with only the whitespace a nested style had already moved
     # outside its delimiters rendered empty delimiters (``"**0000000** ****0"``),
     # which no longer imports back as the same text.
-    @example(
-        content_state={
+    @hegel.explicit_test_case(
+        {
             "entityMap": {},
             "blocks": [
                 {
@@ -522,9 +577,10 @@ class TestImporterProperties(unittest.TestCase):
         }
     )
     def test_round_trip_preserves_text_across_link_and_style_boundaries(
-        self, content_state
-    ):
+        self, tc: hegel.TestCase
+    ) -> None:
         """Export → import keeps the text when links and inline styles overlap."""
+        content_state = tc.draw(linked_styled_content_states())
         markdown = HTML(MARKDOWN_CONFIG).render(content_state)
         result = MarkdownImporter().import_markdown(markdown)
         self.assertEqual(

@@ -62,7 +62,7 @@ See:
 
 - [Cosmic Ray](https://cosmic-ray.readthedocs.io/en/latest/)
 - [MutMut](https://mutmut.readthedocs.io/en/latest/)
-- [Hypothesis - State machines](https://hypothesis.readthedocs.io/en/latest/stateful.html)
+- [Hegel stateful testing](https://hegel.readthedocs.io/en/latest/tutorial/stateful.html)
 
 ## Backlog
 

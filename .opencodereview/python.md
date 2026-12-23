@@ -79,7 +79,7 @@ Combine with general guidelines.
 - Add unit tests alongside the module being changed, following existing patterns
 - Add cross-engine test cases to `test_exports.json` when modifying output behavior
 - All output changes should be covered with unit tests, integration tests, and snapshot tests
-- When property-based tests find a failing example on realistic input, fix the bug and pin it with `@example(...)`
+- When property-based tests find a failing example on realistic input, fix the bug and pin it with `@hegel.explicit_test_case(...)`
 
 ### Commits
 

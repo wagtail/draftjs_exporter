@@ -23,11 +23,15 @@ jobs:
         with:
           enable-cache: false
       - run: uv build
-      # Smoke tests with ready-to-publish package.
-      # --no-project skips the dev dependency group, so pytest and the test
-      # dependencies have to be installed explicitly.
-      - run: uv run --isolated --no-project --with dist/*.whl --with 'pytest, hypothesis, lxml, beautifulsoup4, html5lib' pytest
-      - run: uv run --isolated --no-project --with dist/*.tar.gz --with 'pytest, hypothesis, lxml, beautifulsoup4, html5lib' pytest
+      - name: Smoke-test the installed distributions
+        run: |
+          # Search site-packages before the checkout when pytest imports the exporter.
+          for artifact in dist/*.whl dist/*.tar.gz; do
+            uv run --isolated --no-project --with "$artifact" \
+              --with 'hegeltest>=0.6.1,<0.7' \
+              --with 'pytest, lxml, beautifulsoup4, html5lib' \
+              pytest --import-mode=append
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: ./dist
