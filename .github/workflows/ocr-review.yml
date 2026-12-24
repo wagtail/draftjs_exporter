@@ -82,7 +82,7 @@ jobs:
       # pull_request_target already carries the refs in its payload, but an issue_comment payload has none, so this fills head_sha and title from the API instead. head_sha only names a git object to diff and title only reaches the prompt as background, so neither reaches a shell. The title is fork-controlled, so treat it as review-quality input, not trusted input.
       - name: Resolve PR context
         id: pr-context
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        uses: actions/github-script@v9.0.0
         with:
           script: |
             if (context.eventName === 'issue_comment') {
@@ -116,7 +116,7 @@ jobs:
           done
 
       - name: Run OpenCodeReview
-        uses: alibaba/open-code-review@7e5ce06c88de5ce81df5dc4f24e2e485b517fae8 # v1.13.10
+        uses: alibaba/open-code-review@v1.13.10
         with:
           # Passed as inputs, never interpolated into a shell, so the values cannot be read as commands.
           llm_url: ${{ secrets.OCR_LLM_URL }}
