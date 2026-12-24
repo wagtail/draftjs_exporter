@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [v7.3.2](https://github.com/wagtail/draftjs_exporter/releases/tag/v7.3.2)
+
 ### Added
 
 - Generate the API reference from `draftjs_exporter.__all__` (`just docs-generate`), so it can no longer drift from the public API. `just docs-generate-check`, run in CI, fails when the committed page is out of date.
