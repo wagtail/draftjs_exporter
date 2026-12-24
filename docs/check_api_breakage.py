@@ -1,14 +1,12 @@
 #!/usr/bin/env -S uv run
 """Check the public API for breaking changes since the last release.
 
-The public API is the package root's ``__all__``: everything importable as
-``draftjs_exporter.<name>``. Griffe loads the API at the latest git tag and in the
-working tree, then reports breaking changes between them -- removed exports,
-renamed parameters, changed types, and so on.
+Compare the names in the package root's ``__all__`` at the latest git tag
+and in the working tree. Griffe reports removed exports, renamed parameters,
+changed types, and other breaking changes.
 
-Run with ``just api-check``, in ``just lint`` and CI. This is a review aid, not a
-gate: a deliberate breaking change is fine, as long as the maintainer sees it and
-documents it in the changelog and migration guide.
+Run with ``just api-check``, in ``just lint`` and CI. Document intentional
+breaking changes in the changelog and migration guide.
 """
 
 # ruff: noqa: T201 -- the script's purpose is to report its findings on stdout/stderr.
@@ -39,6 +37,25 @@ def last_tag() -> str | None:
     return result.stdout.strip() or None
 
 
+def public_api(package: griffe.Object | griffe.Alias) -> griffe.Module:
+    """Select the package's explicit exports for comparison.
+
+    Griffe also treats submodules as public. Keep the original module tree
+    intact so re-exports can resolve to their definitions during comparison.
+
+    Parameters:
+        package: The package root loaded by Griffe.
+
+    Returns:
+        A module containing only the members listed in the root's ``__all__``.
+    """
+    api = griffe.Module(package.name)
+    for name, member in package.members.items():
+        if member.is_exported:
+            api.members[name] = member
+    return api
+
+
 def main() -> int:
     """Report breaking changes in the public API since the last release.
 
@@ -50,8 +67,8 @@ def main() -> int:
         print("No release tag found, skipping the breaking change check.")
         return 0
 
-    old = griffe.load_git(PACKAGE, ref=ref)
-    new = griffe.load(PACKAGE)
+    old = public_api(griffe.load_git(PACKAGE, ref=ref))
+    new = public_api(griffe.load(PACKAGE))
 
     breakages = list(griffe.find_breaking_changes(old, new))
     if not breakages:

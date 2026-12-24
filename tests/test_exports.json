@@ -23,6 +23,35 @@
     }
   },
   {
+    "label": "Link with a bracket in inline code",
+    "output": {
+      "html5lib": "<p><a href=\"/key\">Press <code>[</code></a></p>",
+      "lxml": "<p><a href=\"/key\">Press <code>[</code></a></p>",
+      "string": "<p><a href=\"/key\">Press <code>[</code></a></p>",
+      "string_compat": "<p><a href=\"/key\">Press <code>[</code></a></p>",
+      "markdown": "[Press `[`](/key)\n\n"
+    },
+    "content_state": {
+      "entityMap": {
+        "0": {
+          "type": "LINK",
+          "mutability": "MUTABLE",
+          "data": { "url": "/key" }
+        }
+      },
+      "blocks": [
+        {
+          "key": "abcde",
+          "text": "Press [",
+          "type": "unstyled",
+          "depth": 0,
+          "inlineStyleRanges": [{ "offset": 6, "length": 1, "style": "CODE" }],
+          "entityRanges": [{ "offset": 0, "length": 7, "key": 0 }]
+        }
+      ]
+    }
+  },
+  {
     "label": "Single inline style",
     "output": {
       "html5lib": "<p>asd<strong>f</strong></p>",
